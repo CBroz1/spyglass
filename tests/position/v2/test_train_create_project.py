@@ -1213,10 +1213,10 @@ class TestCreateProjectIntegration:
     ):
         """The written config agrees with the Skeleton row just inserted.
 
-        `create_project` inserts `edges: []`, while DeepLabCut's own default
-        names placeholder parts. Leaving the placeholder made the file
-        disagree with the row, and `Model.load` reads the file, so a fresh
-        project could not be imported.
+        `create_project` inserts `edges: []`. DeepLabCut's own default
+        skeleton names placeholder parts, which this project does not
+        declare, so pruning removes all of them and the file matches the row.
+        `Model.load` reads the file.
         """
         import yaml
 
@@ -1524,3 +1524,61 @@ class TestEnsureProjectRealDLC:
         assert strategy.read_sidecar(config_path) == {
             "vid_group_id": "grp_real_123"
         }
+
+
+class TestPruneSkeleton:
+    """`prune_skeleton` keeps the edges a project's body parts support."""
+
+    @staticmethod
+    def _cfg(bodyparts, skeleton):
+        from spyglass.position.utils.dlc_config import DlcConfig
+
+        return DlcConfig(
+            "/unused",
+            {"bodyparts": list(bodyparts), "skeleton": skeleton},
+        )
+
+    def test_placeholder_edges_all_go(self):
+        """DLC's defaults name parts a new project does not declare."""
+        cfg = self._cfg(
+            ["greenLED", "redLED_C"],
+            [["bodypart1", "bodypart2"], ["bodypart2", "bodypart3"]],
+        )
+
+        assert cfg.prune_skeleton().config["skeleton"] == []
+
+    def test_valid_edges_survive(self):
+        """The reviewer's case: a hand-edited skeleton is not cleared."""
+        cfg = self._cfg(
+            ["whiteLED", "tailBase", "tailMid"],
+            [["whiteLED", "tailBase"], ["tailBase", "tailMid"]],
+        )
+
+        assert cfg.prune_skeleton().config["skeleton"] == [
+            ["whiteLED", "tailBase"],
+            ["tailBase", "tailMid"],
+        ]
+
+    def test_mixed_keeps_only_the_supported_edge(self):
+        cfg = self._cfg(
+            ["whiteLED", "tailBase"],
+            [["whiteLED", "tailBase"], ["tailBase", "bodypart3"]],
+        )
+
+        assert cfg.prune_skeleton().config["skeleton"] == [
+            ["whiteLED", "tailBase"]
+        ]
+
+    def test_malformed_edges_are_dropped(self):
+        """V1 writes a nested skeleton; DLC rejects it, so it cannot stay."""
+        cfg = self._cfg(
+            ["a", "b"],
+            [["a", "b"], [["a", "a"], ["b", "b"]], ["a"], None],
+        )
+
+        assert cfg.prune_skeleton().config["skeleton"] == [["a", "b"]]
+
+    def test_absent_skeleton_becomes_empty(self):
+        cfg = self._cfg(["a"], None)
+
+        assert cfg.prune_skeleton().config["skeleton"] == []
