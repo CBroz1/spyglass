@@ -1481,10 +1481,8 @@ class TestTrainingGroupResolution:
 class TestEnsureProjectRealDLC:
     """`ensure_project` against DeepLabCut itself, with nothing mocked.
 
-    The other `ensure_project` tests stand DLC in with a `MagicMock`, so none
-    of them reads the config back through DLC. That is why a `config.yaml`
-    key DLC rejects reached a release: every test wrote it and none parsed
-    it.
+    The other `ensure_project` tests stand DLC in with a `MagicMock`, so this
+    is the only one that reads the config back through DeepLabCut.
     """
 
     def test_written_config_is_readable_by_dlc(self, tmp_path, skip_if_no_dlc):
@@ -1496,9 +1494,8 @@ class TestEnsureProjectRealDLC:
         from spyglass.position.utils import sanitize_filename
         from spyglass.position.utils.tool_strategies import ToolStrategyFactory
 
-        # A readable video: DLC probes it while creating the project, so a
-        # placeholder leaves no project and the failure is about the file
-        # rather than the config.
+        # DLC probes the video while creating the project, so it must be
+        # readable.
         source = next(Path("tests/_data/deeplabcut/video").glob("*.mp4"))
         video = tmp_path / "clip.mp4"
         shutil.copy(source, video)
@@ -1515,12 +1512,11 @@ class TestEnsureProjectRealDLC:
             vid_group_id="grp_real_123",
         )
 
-        # The assertion that matters: DLC parses what we wrote.
         parsed = read_config(str(config_path))
         assert parsed["bodyparts"] == ["greenLED", "redLED_C"]
         assert "spyglass_vid_group_id" not in parsed
 
-        # And the group is still recoverable, from beside the config.
+        # The group is recoverable from beside the config.
         assert strategy.read_sidecar(config_path) == {
             "vid_group_id": "grp_real_123"
         }
