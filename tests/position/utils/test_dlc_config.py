@@ -70,8 +70,8 @@ def test_read_names_config_beside_a_sidecar(DlcConfig, tmp_path, monkeypatch):
     """``read`` takes ``config.yaml``, not whichever yaml the glob finds.
 
     Spyglass writes ``dj_dlc_spyglass.yaml`` beside the config, so the
-    directory holds two. DeepLabCut is stubbed because this module runs
-    without it; the assertion is on the real file selection.
+    directory holds two. The DeepLabCut stub stands in as an input; the
+    assertion is on the real file selection.
     """
     import sys
     from types import SimpleNamespace

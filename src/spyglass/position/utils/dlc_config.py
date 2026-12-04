@@ -43,8 +43,8 @@ class DlcConfig:
         """Read the config from *project_dir* (defers to ``read_yaml``)."""
         from spyglass.position.utils.dlc_io import read_yaml
 
-        # By name, not by glob: Spyglass writes a sidecar beside the config,
-        # and `read_yaml` requires its glob to match exactly one file.
+        # Spyglass writes a sidecar beside the config, and `read_yaml`
+        # requires its glob to match exactly one file.
         _, cfg = read_yaml(Path(project_dir), filename="config")
         return cls(project_dir, cfg)
 
