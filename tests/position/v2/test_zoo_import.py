@@ -329,7 +329,7 @@ class TestLoadExternalVideos:
         self, pv2_train, unregistered_project, skip_if_no_dlc
     ):
         """Default stays strict: opting out must be explicit."""
-        with pytest.raises(ValueError, match="could not be unambiguously"):
+        with pytest.raises(ValueError, match="do not name a video Spyglass"):
             pv2_train.Model().load(unregistered_project, external_videos=False)
 
     def test_external_videos_records_config_paths(
