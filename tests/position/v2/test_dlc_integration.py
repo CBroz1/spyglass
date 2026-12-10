@@ -454,6 +454,20 @@ class TestLoadUntrainedProject:
 
         assert set(result) >= set(ModelSelection.primary_key)
 
+    def test_untrained_project_warns(
+        self, model, dlc_project_config, dlc_bootstrapped_session, caplog
+    ):
+        """The caller hears why no `model_id` came back, and what to run."""
+        key = self._strip_weights(dlc_project_config)
+
+        # `_warn_msg` logs at DEBUG under test_mode, so a WARNING-level
+        # caplog would never see it.
+        with caplog.at_level("DEBUG", logger="spyglass"):
+            result = model.load(str(key))
+
+        assert "Loaded model not yet trained" in caplog.text
+        assert f"Model().populate({result})" in caplog.text
+
     def test_trained_project_still_makes_a_model(
         self, model, dlc_project_config, dlc_bootstrapped_session
     ):

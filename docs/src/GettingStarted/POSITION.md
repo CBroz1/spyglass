@@ -326,3 +326,251 @@ a runtime concern, not part of a run's scientific provenance: the same model and
 parameters give the same result on GPU or CPU, and keeping the device out of the
 content-addressed parameters keeps identical parameter sets as one row. To force
 a specific GPU, use the environment (e.g. `CUDA_VISIBLE_DEVICES`).
+
+## FAQ
+
+<details><summary>How do I load a model I already trained?</summary>
+
+Point `Model.load` at the project's **`config.yaml`**.
+
+```python
+from spyglass.position.v2.train import Model
+
+key = Model().load("/data/dlc/MyProj-me-2026-01-01/config.yaml")
+# {'model_id': 'DLC_...'}
+```
+
+The training videos must already be registered in `VideoFile`, which means their
+session's NWB file has been inserted.
+
+```python
+# NEEDS DUMMY CODE HERE
+# declaring nwb
+# insertion process
+```
+
+For models you did not train, such as those from DLC's model zoo, see
+documentation for `external_videos=True`.
+
+A return value with **no `model_id`** is not an error — see "Why did my import
+return a `ModelSelection` key?" below.
+
+</details>
+
+<details><summary>Why did my import return a <code>ModelSelection</code> key instead of a <code>model_id</code>?</summary>
+
+The project held no trained snapshot, so there is nothing to run inference with
+and no `Model` row is created. You get the selection to train instead, and
+`load` says so:
+
+```
+Loaded model not yet trained: no snapshot in /data/dlc/FreshProj-.../config.yaml.
+Registered ModelSelection ms-dlc-20260101-abc12345 instead of a Model.
+Train with `Model().populate({'tool': 'DLC', 'model_params_id': ..., ...})`
+```
+
+```python
+key = Model().load("/data/dlc/FreshProj-me-2026-01-01/config.yaml")
+# {'tool': 'DLC', 'model_params_id': ..., 'vid_group_id': ..., ...}
+
+if "model_id" not in key:
+    Model().populate(key)  # trains it
+```
+
+Tell the two apart by the presence of `model_id`.
+
+</details>
+
+<details><summary>How do I continue training a model?</summary>
+
+Call `Model.train` with the existing model's key and say how much more you want.
+`epochs` is *additional* training.
+
+```python
+child = Model().train({"model_id": "DLC_abc123"}, epochs=50)
+
+# Or fine-tune a different shuffle from the same weights:
+child = Model().train({"model_id": "DLC_abc123"}, shuffle=2)
+```
+
+A bare `Model().train({"model_id": ...})` with neither `epochs` nor an override
+returns the existing model unchanged.
+
+Continuation needs `training_mode='resumable'`, i.e. a PyTorch `snapshot-*.pt`.
+A TensorFlow project imports as `inference_only` and cannot be continued.
+
+</details>
+
+<details><summary>When I continue model training, how is that recorded?</summary>
+
+Continuation never overwrites the parent. It derives a **new** `ModelSelection`
+with `parent_id` set, which produces a new `Model` row with its own `model_id`
+and `snapshot_path`.
+
+```python
+# the lineage link lives on ModelSelection
+ModelSelection & {"parent_id": "DLC_abc123"}  # children of this model
+
+# each row keeps its own weights
+(Model & {"model_id": "DLC_child1"}).fetch1("snapshot_path", "parent_id")
+```
+
+The per-model metadata NWB file records `parent_id` alongside `shuffle`,
+`trainingsetindex`, `iteration`, `trainFraction`, `snapshot` and `trained_date`.
+
+</details>
+
+<details><summary>How do I run inference from a specific training iteration?</summary>
+
+Set it on **`PoseEstimParams`**, the inference parameter table. This is the only
+place inference reads these from.
+
+```python
+params_key = PoseEstimParams.insert_params(
+    {"shuffle": 2, "trainingsetindex": 0, "snapshot_index": -1},
+    params_id="shuffle2_last",
+)
+estim_key = PoseEstimSelection().insert_estimation_task(
+    {
+        "model_id": "DLC_abc123",
+        "vid_group_id": "vg_...",
+        "pose_estim_params_id": params_key["pose_estim_params_id"],
+    },
+    task_mode="trigger",
+)
+PoseEstim.populate(estim_key)
+```
+
+`snapshot_index` indexes the project's snapshots; `-1` is the last one, which is
+DLC's own default.
+
+Mind the two spellings: inference takes `snapshot_index`, while the project
+`config.yaml` and V1's parameters use `snapshotindex`.
+
+</details>
+
+<details><summary>My project holds several shuffles. Which one does inference use?</summary>
+
+**Shuffle 1, training set 0, last snapshot**, unless you say otherwise in
+`PoseEstimParams`. The shipped `default` parameter set is empty, so DLC's own
+defaults apply.
+
+Importing does not pin a training case. The `Model` row stores the shared
+`config.yaml` path, and `training_mode` reports `resumable` when *any* snapshot
+exists anywhere under the project.
+
+```python
+# distinguishes the models at import, for identity and evaluation
+Model().load(cfg, extra_params={"shuffle": 2, "trainingsetindex": 0})
+```
+
+!!! warning
+
+    `extra_params` reaches the parameter hash, evaluation and training history — but
+    **not** inference. A model imported and evaluated as shuffle 2 still infers with
+    shuffle 1's weights unless `PoseEstimParams` names it. Nothing warns.
+
+</details>
+
+<details><summary>How do I see a model's evaluation metrics or training curve?</summary>
+
+Both resolve the folder from the model's stored `shuffle` and
+`trainingsetindex`, so they report on the training case `extra_params` named at
+import.
+
+```python
+Model().evaluate({"model_id": "DLC_abc123"})  # stored shuffle
+Model().evaluate({"model_id": "DLC_abc123"}, Shuffles=[2])  # override
+
+Model().get_training_history({"model_id": "DLC_abc123"})
+Model().plot_training_history({"model_id": "DLC_abc123"})
+```
+
+The training curve is read from whatever `learning_stats.csv`, `log.csv` or
+`*training*.csv` that shuffle's `train/` folder holds; an individual file cannot
+be named. Evaluation reads the most recent CSV in the matching evaluation
+folder.
+
+Empty results usually mean DLC evaluation was never run, or training was too
+short to log.
+
+</details>
+
+<details><summary>How do I import a model I trained under V1?</summary>
+
+`import_from_v1` looks up the V1 `project_path` and forwards the fields that
+separate one V1 model from another — a project's `config.yaml` is shared by
+every model trained from it.
+
+```python
+Model().import_from_v1({"dlc_model_name": "my_v1_model"})
+```
+
+`shuffle`, `trainingsetindex` and `snapshotindex` are passed through as
+`extra_params` so they reach V2's parameter hash rather than being lost to the
+shared config.
+
+</details>
+
+<details><summary>My import failed because the training videos are not registered. What now?</summary>
+
+Each training video is matched to the session it was recorded in, so that
+session's NWB file has to be in Spyglass first — inserting it creates the
+`Session` entry and the `VideoFile` rows matching looks for. Note that task
+*epochs* must have ingested too, not just the NWB file: a file with no task
+metadata registers no videos.
+
+```python
+# 1. the videos are Spyglass recordings: insert the session, then retry
+# 2. name them yourself
+Model().load(
+    cfg,
+    vid_file_matches={
+        "/path/in/config.avi": {
+            "nwb_file_name": "sess_.nwb",
+            "epoch": 1,
+            "video_file_num": 0,
+        }
+    },
+)
+# 3. they are not Spyglass recordings at all
+Model().load(cfg, external_videos=True)
+```
+
+Option 3 keeps the group as provenance only; it cannot be used for inference.
+
+</details>
+
+<details><summary>How do I choose which GPU runs inference?</summary>
+
+The device is a runtime argument, not a stored parameter (see *Intentional
+Differences* §6), so it is passed to `populate` and never hashed.
+
+```python
+PoseEstim.populate(estim_key, device="cuda:3")  # explicit
+PoseEstim.populate(estim_key, device="cuda")  # least-loaded visible GPU
+```
+
+A bare `"cuda"` is resolved to the least-loaded device rather than PyTorch's
+`cuda:0`, and a device without enough free memory fails immediately instead of
+running out of memory part-way through.
+
+</details>
+
+<details><summary>How do I find a model I can reuse instead of training a new one?</summary>
+
+```python
+Model.with_skeleton("skel_abc")  # same skeleton
+Model.for_subject("subject_01")  # trained on this animal
+Model.reusable_for(skeleton_id="skel_abc", subjects=["subject_01"])
+```
+
+A declaration that would add a redundant model raises and lists the reusable
+ones. Imports are exempt by default (`allow_redundant_model=True`), since
+importing trained weights costs no training; pass `False` to apply the guard
+anyway.
+
+Models imported with `external_videos=True` never surface in subject-based
+discovery — their animals are unknown.
+
+</details>

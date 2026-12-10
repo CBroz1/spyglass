@@ -2975,15 +2975,18 @@ class Model(SpyglassMixin, dj.Computed):
         # with, so it gets no Model row. The selection above is what
         # `populate` trains.
         if not dlc.project_has_weights(config, model_path):
-            self._info_msg(
-                f"Project has no trained weights: {model_path}. Registered "
-                "ModelSelection "
-                f"{sel_key['model_selection_id']} instead of a Model. Train "
-                "it with `Model().populate(<the returned key>)`."
-            )
             # The full primary key: `model_selection_id` alone does not
             # identify the row, so `populate` could not use it.
-            return {k: sel_key[k] for k in ModelSelection.primary_key}
+            sel_only = {k: sel_key[k] for k in ModelSelection.primary_key}
+            # A warning, not info: the caller asked to load a model and got a
+            # selection, so the return value is not the shape they expect.
+            self._warn_msg(
+                f"Loaded model not yet trained: no snapshot in {model_path}. "
+                f"Registered ModelSelection "
+                f"{sel_key['model_selection_id']} instead of a Model.\n"
+                f"Train with `Model().populate({sel_only})`"
+            )
+            return sel_only
 
         # Step 5: Generate model_id and insert directly into Model. The
         # prefix stays short so the identifying hash of (task, model_path)

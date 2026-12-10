@@ -117,8 +117,12 @@ class BaseMixin:
 
         if not bool(re_match(r"^\d+\.\d+\.\d+", ret)):  # Major.Minor.Patch
             raise ValueError(
-                f"Spyglass version issues. Expected #.#.#, Got {ret}."
-                + "Please try running `hatch build` from your spyglass dir."
+                f"Spyglass version issues. Expected #.#.#, Got {ret}.\n"
+                "Please...\n"
+                "  * Open a terminal\n"
+                "  * Activate your conda env\n"
+                "  * Navigate to your spyglass install\n"
+                "  * Run `hatch build`"
             )
 
         return ret
