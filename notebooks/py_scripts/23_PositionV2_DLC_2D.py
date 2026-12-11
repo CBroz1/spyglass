@@ -1171,6 +1171,38 @@ print(processed_df.head())
 # > does not have, so you get back *every* row.
 
 # %% [markdown]
+# ### Through the merge table
+#
+# Downstream pipelines read position from `PositionOutput`, whose own
+# attributes are `merge_id` and `source`. Hand the merge helpers a restricted
+# source table and they resolve it against each part's primary key:
+#
+# ```python
+# from spyglass.position import PositionOutput
+#
+# entries = PoseV2().fetch_by_epoch(
+#     {"nwb_file_name": "my_session_.nwb", "epoch": 1}
+# )
+#
+# PositionOutput.merge_restrict(entries)  # every matching entry
+# PositionOutput.merge_get_part(entries).fetch1_dataframe()
+# ```
+#
+# Several parameter sets can share one epoch, so narrow by `pose_params_id`
+# to reach a single entry:
+#
+# ```python
+# PositionOutput.merge_get_part(
+#     (PoseV2 & {"pose_params_id": "default"}).fetch_by_epoch(
+#         {"nwb_file_name": "my_session_.nwb", "epoch": 1}
+#     )
+# ).fetch1_dataframe()
+# ```
+#
+# > **Careful:** the same silent-ignore applies to the merge table.
+# > `PositionOutput & {"nwb_file_name": ...}` returns every entry.
+
+# %% [markdown]
 # `PoseV2.populate()` runs the processing pipeline, which performs:
 #
 # 1. **Likelihood filtering**: Remove low-confidence detections
