@@ -95,11 +95,19 @@ def calibrated_multicam_group(position_v2, multicam_group):
 
     yield multicam_group
 
-    # Deleting the Calibration cascades to the group's link row. The rig and
-    # the devices are removed too, so no row outlives the test in the shared
-    # test database.
+    # Nothing may outlive the test: the database is shared, and the container
+    # vol dir outlives the container, so a leftover rig or device would greet
+    # the next run on that name.
+    #
+    # `force_parts` is required. Deleting the Calibration cascades into
+    # `VidFileGroup.Calibration`, which is a part of *VidFileGroup*, not of
+    # Calibration, so DataJoint's issue-#151 guard refuses it and cancels the
+    # whole transaction -- rolling back the deletes and skipping the two
+    # below. The group master goes moments later, with `multicam_group`.
     cal_key = {"camera_rig_id": rig_id, "calibration_id": cal_id}
-    (Calibration & cal_key).super_delete(warn=False, safemode=False)
+    (Calibration & cal_key).super_delete(
+        warn=False, safemode=False, force_parts=True
+    )
     (CameraRig & {"camera_rig_id": rig_id}).super_delete(
         warn=False, safemode=False
     )
