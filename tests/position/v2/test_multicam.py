@@ -7,6 +7,108 @@ import pandas as pd
 import pytest
 
 # ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def calibrated_multicam_group(position_v2, multicam_group):
+    """``multicam_group`` with a Calibration linked, making it 3-D.
+
+    ``_is_3d_mode`` asks two things: at least two distinct camera indices, and
+    a ``VidFileGroup.Calibration`` link. ``multicam_group`` supplies only the
+    first, so on its own it reads as 2-D.
+
+    Yields
+    ------
+    str
+        The ``vid_group_id``, now 3-D.
+    """
+    from spyglass.common.common_device import CameraDevice
+
+    CameraRig = position_v2.video.CameraRig
+    Calibration = position_v2.video.Calibration
+    VidFileGroup = position_v2.video.VidFileGroup
+
+    rig_id = "rig_pv2_multicam"
+    cal_id = "cal_pv2_multicam"
+    cam_names = [f"pv2_multicam_cam{ci}" for ci in range(3)]
+
+    CameraRig.insert1(
+        {
+            "camera_rig_id": rig_id,
+            "description": "three-camera rig for the 3-D queue test",
+            "n_cameras": 3,
+        },
+        skip_duplicates=True,
+    )
+    Calibration.insert1(
+        {
+            "camera_rig_id": rig_id,
+            "calibration_id": cal_id,
+            "calibration_date": "2026-01-01",
+        },
+        skip_duplicates=True,
+    )
+    for ci, cam_name in enumerate(cam_names):
+        CameraDevice.insert1(
+            {"camera_name": cam_name, "meters_per_pixel": 0.001},
+            skip_duplicates=True,
+        )
+        CameraRig.Camera.insert1(
+            {
+                "camera_rig_id": rig_id,
+                "camera_index": ci,
+                "camera_name": cam_name,
+            },
+            skip_duplicates=True,
+        )
+        Calibration.Camera.insert1(
+            {
+                "camera_rig_id": rig_id,
+                "calibration_id": cal_id,
+                "camera_index": ci,
+                "intrinsics": {
+                    "fx": 500.0,
+                    "fy": 500.0,
+                    "cx": 320.0,
+                    "cy": 240.0,
+                    "dist_coeffs": [0.0, 0.0, 0.0, 0.0],
+                },
+                "extrinsics": {
+                    "R": np.eye(3).tolist(),
+                    "t": [float(ci), 0.0, 0.0],
+                },
+                "image_size": [640, 480],
+            },
+            skip_duplicates=True,
+        )
+
+    VidFileGroup.Calibration.insert1(
+        {
+            "vid_group_id": multicam_group,
+            "camera_rig_id": rig_id,
+            "calibration_id": cal_id,
+        },
+        skip_duplicates=True,
+    )
+
+    yield multicam_group
+
+    # Deleting the Calibration cascades to the group's link row. The rig and
+    # the devices are removed too, so no row outlives the test in the shared
+    # test database.
+    cal_key = {"camera_rig_id": rig_id, "calibration_id": cal_id}
+    (Calibration & cal_key).super_delete(warn=False, safemode=False)
+    (CameraRig & {"camera_rig_id": rig_id}).super_delete(
+        warn=False, safemode=False
+    )
+    (CameraDevice & [{"camera_name": n} for n in cam_names]).super_delete(
+        warn=False, safemode=False
+    )
+
+
+# ---------------------------------------------------------------------------
 # camera_index in VidFileGroup.File
 # ---------------------------------------------------------------------------
 
@@ -99,14 +201,20 @@ class TestMulticamSingleSession:
         result = VidFileGroup().get_nwb_file(multicam_group)
         assert result == {"nwb_file_name": multicam_session["name"]}
 
-    def test_selection_accepts_multicam_group(
-        self, PoseEstimSelection, stub_model, multicam_group
+    def test_selection_accepts_a_calibrated_multicam_group(
+        self, PoseEstimSelection, stub_model, calibrated_multicam_group
     ):
-        """The session guard must not reject a legitimate 3-D group."""
+        """Neither queue-time guard rejects a group that is really 3-D.
+
+        Three videos are legal only for 3-D, which stores one pose table from
+        the triangulated result. The same group without a Calibration reads as
+        2-D and is refused on its video count; see
+        ``test_estim.py::TestOneVideoPerTwoDimensionalGroup``.
+        """
         tbl = PoseEstimSelection()
         key = {
             "model_id": stub_model["model_id"],
-            "vid_group_id": multicam_group,
+            "vid_group_id": calibrated_multicam_group,
             "pose_estim_params_id": "default",
         }
         tbl.insert1({**key, "task_mode": "load", "output_dir": ""})
