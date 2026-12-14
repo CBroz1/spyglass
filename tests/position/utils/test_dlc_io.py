@@ -861,14 +861,16 @@ class TestParseScorerSnapshot:
 
 
 class TestMultiAnimalOptIn:
-    """`allow_multi_animal` relaxes the single-animal guard, loudly.
+    """`allow_multi_animal` relaxes the guard on *several* individuals.
 
     SuperAnimal / Model Zoo models are multi-animal by construction: DLC's
     `create_df_from_prediction(multi_animal=True)` inserts an `individuals`
-    level, so zoo output is 4-level and the default guard rejects it. Spyglass
-    position is built for single-animal tracking, so the guard stays on by
-    default; the flag lets a user proceed and meet whatever downstream failure
-    their data actually causes, rather than being blocked at parse.
+    level, so zoo output is always 4-level. A level naming one individual
+    carries nothing, and is dropped with no flag -- gating it made every zoo
+    model raise on its own ordinary output. The flag covers only genuinely
+    multi-animal data, which names no single animal to choose: it lets a user
+    proceed and meet whatever downstream failure their data actually causes,
+    rather than being blocked at parse.
     """
 
     @staticmethod
@@ -901,27 +903,48 @@ class TestMultiAnimalOptIn:
         df.to_hdf(path, key="df_with_missing", mode="w")
         return path, scorer
 
-    def test_default_rejects_multi_animal(self, ma_h5, parse_dlc_h5_output):
-        """Guard stays on by default, and the message names the cause."""
-        path, _ = ma_h5
-        with pytest.raises(ValueError, match="4 levels"):
+    def test_default_rejects_several_individuals(
+        self, ma_h5_two, parse_dlc_h5_output
+    ):
+        """Guard stays on for data naming more than one animal."""
+        path, _ = ma_h5_two
+        with pytest.raises(ValueError, match="4 levels") as exc:
             parse_dlc_h5_output(path)
 
-    def test_flag_accepts_single_individual(
+        assert "2 individuals" in str(exc.value)
+
+    def test_default_accepts_a_single_individual(
         self, ma_h5, parse_dlc_h5_output, caplog
     ):
-        """One individual collapses to the ordinary single-animal frame."""
+        """Zoo output for one animal parses with no flag.
+
+        This is review item 7's second half. The squeeze sat *behind* the
+        `allow_multi_animal` guard, so a length-1 `individuals` level -- what
+        every Model Zoo run with `max_individuals=1` produces -- raised
+        "4 levels" instead of collapsing, and only an opt-in the user should
+        never have needed got past it.
+        """
         path, scorer = ma_h5
         with caplog.at_level("WARNING", logger="spyglass"):
-            df, got_scorer, bodyparts = parse_dlc_h5_output(
-                path, allow_multi_animal=True
-            )
+            df, got_scorer, bodyparts = parse_dlc_h5_output(path)
 
-        assert "multi-animal" in caplog.text.lower()
         assert df.columns.nlevels == 3
         assert got_scorer == scorer
         assert bodyparts == ["nose", "tail"]
         assert (scorer, "nose", "x") in df.columns
+        assert "single individual" in caplog.text
+
+    def test_the_flag_changes_nothing_for_one_individual(
+        self, ma_h5, parse_dlc_h5_output
+    ):
+        """Passing the flag gives the same frame as omitting it."""
+        path, _ = ma_h5
+        with_flag = parse_dlc_h5_output(
+            path, allow_multi_animal=True, return_metadata=False
+        )
+        without = parse_dlc_h5_output(path, return_metadata=False)
+
+        pd.testing.assert_frame_equal(with_flag, without)
 
     def test_flag_keeps_several_individuals_intact(
         self, ma_h5_two, parse_dlc_h5_output, caplog
@@ -940,24 +963,34 @@ class TestMultiAnimalOptIn:
         assert df.columns.nlevels == 4
         assert "2" in caplog.text  # count surfaced to the user
 
-    def test_validate_structure_flag(self, validate_dlc_output_structure):
-        """The standalone validator takes the same opt-in.
+    @staticmethod
+    def _validator_frame(individuals):
+        """A frame with the singular ``bodypart`` level the validator expects.
 
-        Built with the singular ``bodypart`` level name this validator expects.
-        (DLC itself emits plural ``bodyparts``; the mismatch is pre-existing and
-        only reachable through ``convert_dlc_to_position_df``, which has no
-        production caller.)
+        (DLC itself emits plural ``bodyparts``; the mismatch is pre-existing
+        and only reachable through ``convert_dlc_to_position_df``, which has
+        no production caller.)
         """
         scorer = "DLC_Resnet50_zooAug1shuffle1_snapshot_best-195"
         cols = pd.MultiIndex.from_product(
-            [[scorer], ["ind1"], ["nose", "tail"], ["x", "y", "likelihood"]],
+            [[scorer], individuals, ["nose", "tail"], ["x", "y", "likelihood"]],
             names=["scorer", "individuals", "bodypart", "coords"],
         )
-        df = pd.DataFrame(np.zeros((3, len(cols))), columns=cols)
+        return pd.DataFrame(np.zeros((3, len(cols))), columns=cols)
+
+    def test_validate_structure_flag(self, validate_dlc_output_structure):
+        """The standalone validator takes the same opt-in, on the same data."""
+        several = self._validator_frame(["ind1", "ind2"])
 
         with pytest.raises(ValueError, match="4 levels"):
-            validate_dlc_output_structure(df)
-        validate_dlc_output_structure(df, allow_multi_animal=True)
+            validate_dlc_output_structure(several)
+        validate_dlc_output_structure(several, allow_multi_animal=True)
+
+    def test_validate_structure_passes_one_individual(
+        self, validate_dlc_output_structure
+    ):
+        """And needs no opt-in for a single individual."""
+        validate_dlc_output_structure(self._validator_frame(["ind1"]))
 
     def test_squeeze_individuals_direct(self, dlc_io_module):
         """The helper itself, on DLC-realistic plural level names."""
@@ -965,9 +998,13 @@ class TestMultiAnimalOptIn:
         one, _ = self._ma_frame()
         two, _ = self._ma_frame(individuals=("ind1", "ind2"))
 
-        assert squeeze(one, allow_multi_animal=True).columns.nlevels == 3
+        # No flag: one individual collapses, two raise.
+        assert squeeze(one).columns.nlevels == 3
+        with pytest.raises(ValueError, match="4 levels"):
+            squeeze(two)
+
         assert squeeze(two, allow_multi_animal=True).columns.nlevels == 4
-        three_level = squeeze(one, allow_multi_animal=True)
+        three_level = squeeze(one)
         assert squeeze(three_level) is three_level  # already fine, untouched
 
 
